@@ -3,16 +3,18 @@ import { prisma } from "@/lib/prisma";
 import { getRequestAdmin } from "@/lib/requestAuth";
 import { writeError, writeResponse } from "@/lib/util";
 
-function readEntry(body: { key?: string; value?: string }) {
+function readEntry(body: { key?: string; value?: string }):
+  | { ok: false; error: string }
+  | { ok: true; key: string; value: string } {
   const key = body.key?.trim() ?? "";
   const value = body.value ?? "";
   if (!key) {
-    return { error: "请输入键" as const };
+    return { ok: false, error: "请输入键" };
   }
   if (key.length > 64) {
-    return { error: "键过长" as const };
+    return { ok: false, error: "键过长" };
   }
-  return { key, value };
+  return { ok: true, key, value };
 }
 
 export async function POST(request: Request) {
@@ -32,7 +34,7 @@ export async function POST(request: Request) {
   }
 
   const entry = readEntry(body);
-  if ("error" in entry) {
+  if (!entry.ok) {
     return writeError(entry.error);
   }
 

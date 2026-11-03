@@ -121,26 +121,6 @@ const statusTone: Record<string, { color: string; background: string }> = {
   已终止: { color: "#595959", background: "#f5f5f5" },
 };
 
-function requiredNames(rule: TaskTemplate["rule"] | undefined) {
-  const mandatory = rule?.required;
-  return {
-    behaviors: Array.isArray(mandatory?.behavior) ? mandatory.behavior : [],
-    components: Array.isArray(mandatory?.component) ? mandatory.component : [],
-  };
-}
-
-function isRequiredHit(
-  type: "behavior" | "component",
-  record: BehaviorRow | ComponentRow,
-  behaviors: string[],
-  components: string[],
-) {
-  if (type === "behavior") {
-    return isComponentRow(record) ? false : behaviors.includes(record.behavior);
-  }
-  return isComponentRow(record) ? components.includes(record.name) : false;
-}
-
 function isComponentRow(row: BehaviorRow | ComponentRow): row is ComponentRow {
   return Array.isArray((row as ComponentRow).boxes);
 }
@@ -408,8 +388,6 @@ export function TaskDetailModal({
     : [];
   const logs = Array.isArray(detail?.logs) ? detail.logs : [];
   const canReview = detail?.status === 4;
-  const { behaviors: requiredBehaviors, components: requiredComponents } =
-    requiredNames(detail?.template?.rule);
   const componentTracks =
     detail?.detectType === "component" ? results.filter(isComponentRow) : [];
   const behaviorRows =
@@ -670,38 +648,36 @@ export function TaskDetailModal({
             />
           </div>
         </div>
-        {detail?.detectType === "behavior" ? (
-          <div className="mt-4">
-            <Button type="primary" onClick={calculateMatchResult}>
-              校验
-            </Button>
-            {checkRows ? (
-              <Table
-                className="rili-task-table mt-2"
-                size="small"
-                pagination={false}
-                dataSource={checkRows}
-                rowKey={(row, index) => `${row.id}-${index}`}
-                columns={[
-                  { title: "ID", dataIndex: "id", key: "id", width: 80 },
-                  { title: "名称", dataIndex: "name", key: "name", width: 220 },
-                  {
-                    title: "结果",
-                    dataIndex: "result",
-                    key: "result",
-                    width: 100,
-                    render: (result: RuleCheckRow["result"]) => (
-                      <span style={{ color: result === "通过" ? "#389e0d" : "#cf1322" }}>
-                        {result}
-                      </span>
-                    ),
-                  },
-                  { title: "详情", dataIndex: "detail", key: "detail" },
-                ]}
-              />
-            ) : null}
-          </div>
-        ) : null}
+        <div className="mt-4">
+          <Button type="primary" onClick={calculateMatchResult}>
+            校验
+          </Button>
+          {checkRows ? (
+            <Table
+              className="rili-task-table mt-2"
+              size="small"
+              pagination={false}
+              dataSource={checkRows}
+              rowKey={(row, index) => `${row.id}-${index}`}
+              columns={[
+                { title: "ID", dataIndex: "id", key: "id", width: 80 },
+                { title: "名称", dataIndex: "name", key: "name", width: 220 },
+                {
+                  title: "结果",
+                  dataIndex: "result",
+                  key: "result",
+                  width: 100,
+                  render: (result: RuleCheckRow["result"]) => (
+                    <span style={{ color: result === "通过" ? "#389e0d" : "#cf1322" }}>
+                      {result}
+                    </span>
+                  ),
+                },
+                { title: "详情", dataIndex: "detail", key: "detail" },
+              ]}
+            />
+          ) : null}
+        </div>
         <div className="mt-4">
           <div className="mb-2">备注</div>
           {canReview ? (
