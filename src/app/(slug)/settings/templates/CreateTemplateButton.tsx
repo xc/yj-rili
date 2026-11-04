@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Post } from "@/lib/clientUtil";
 import type { TemplateTypeOption } from "@/lib/templateType";
+import { RuleDesign } from "./RuleDesign";
 
-const emptyRule = "{\n}";
+const emptyRule = { ruleContent: [] };
 
 export function CreateTemplateButton({
   types,
@@ -16,7 +17,8 @@ export function CreateTemplateButton({
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [form] = Form.useForm<{ name: string; type: string; rule: string }>();
+  const [rule, setRule] = useState<object>(emptyRule);
+  const [form] = Form.useForm<{ name: string; type: string }>();
   const router = useRouter();
 
   const close = () => {
@@ -24,21 +26,11 @@ export function CreateTemplateButton({
       return;
     }
     setOpen(false);
+    setRule(emptyRule);
   };
 
   const onCreate = async () => {
     const values = await form.validateFields();
-    let rule: unknown;
-    try {
-      rule = JSON.parse(values.rule);
-    } catch {
-      message.error("JSON 格式无效");
-      return;
-    }
-    if (!rule || typeof rule !== "object" || Array.isArray(rule)) {
-      message.error("JSON 须为对象");
-      return;
-    }
 
     setLoading(true);
     try {
@@ -49,6 +41,7 @@ export function CreateTemplateButton({
       });
       message.success("创建成功");
       setOpen(false);
+      setRule(emptyRule);
       form.resetFields();
       router.refresh();
     } catch (error) {
@@ -64,7 +57,10 @@ export function CreateTemplateButton({
         type="primary"
         htmlType="button"
         icon={<PlusOutlined />}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setRule(emptyRule);
+          setOpen(true);
+        }}
       >
         创建
       </Button>
@@ -84,11 +80,7 @@ export function CreateTemplateButton({
         cancelText="取消"
         width={720}
       >
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={{ rule: emptyRule }}
-        >
+        <Form form={form} layout="vertical">
           <Form.Item
             name="name"
             label="名称"
@@ -109,18 +101,8 @@ export function CreateTemplateButton({
               }))}
             />
           </Form.Item>
-          <Form.Item
-            name="rule"
-            label="JSON"
-            rules={[{ required: true, message: "请输入 JSON" }]}
-          >
-            <Input.TextArea
-              autoSize={{ minRows: 12, maxRows: 24 }}
-              spellCheck={false}
-              style={{
-                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              }}
-            />
+          <Form.Item label="规则">
+            <RuleDesign rule={rule} onChange={(next) => setRule(next)} />
           </Form.Item>
         </Form>
       </Modal>
