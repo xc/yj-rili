@@ -256,14 +256,14 @@ export function RuleDesign({
             title: "操作",
             key: "actions",
             width: 160,
-            render: (_: unknown, record: { id: string; ruleName: string }) => (
+            render: (_: unknown, record: { id: string; type: string; ruleName: string }) => (
               <Space size="small">
                 <Button
                   size="small"
                   icon={<EditOutlined />}
                   onClick={() => openRuleEdit(record.id)}
                 >
-                  编辑
+                  {record.type === "sequence" ? "设计" : "编辑"}
                 </Button>
                 <Button
                   size="small"

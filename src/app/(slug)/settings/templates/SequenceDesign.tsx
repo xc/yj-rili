@@ -1,8 +1,49 @@
 "use client";
 
-import { DeleteOutlined, EditOutlined, HolderOutlined, PlusOutlined } from "@ant-design/icons";
-import { Button, Form, Input, Modal, Space, Table, message } from "antd";
-import { useState } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  closestCenter,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragOverEvent,
+  type Modifier,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { ArrowDownOutlined, DeleteOutlined, HolderOutlined } from "@ant-design/icons";
+import { Button, Form, Input, Modal, message } from "antd";
+import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+
+const NEW_STEP_ID = "sequence-new-step";
+const STEP_LIST_ID = "sequence-step-list";
+
+const collisionDetection: CollisionDetection = (args) => {
+  const pointerCollisions = pointerWithin(args);
+  const collisions = pointerCollisions.length > 0 ? pointerCollisions : closestCenter(args);
+  const stepHit = collisions.find(
+    (collision) => collision.id !== STEP_LIST_ID && collision.id !== NEW_STEP_ID,
+  );
+  return stepHit ? [stepHit] : collisions;
+};
+
+const restrictSortableToVertical: Modifier = ({ transform, active }) => {
+  if (active?.id === NEW_STEP_ID) {
+    return transform;
+  }
+  return { ...transform, x: 0 };
+};
 
 export type SequenceStep = {
   key: string;
@@ -11,17 +52,42 @@ export type SequenceStep = {
   extra: Record<string, unknown>;
 };
 
+function indexForInsert(event: DragOverEvent | DragEndEvent, steps: SequenceStep[]) {
+  if (!event.over || event.over.id === STEP_LIST_ID) {
+    return steps.length;
+  }
+  const overIndex = steps.findIndex((step) => step.key === event.over?.id);
+  if (overIndex < 0) {
+    return steps.length;
+  }
+  const translated = event.active.rect.current.translated;
+  const activeCenter = translated ? translated.top + translated.height / 2 : event.over.rect.top;
+  const midpoint = event.over.rect.top + event.over.rect.height / 2;
+  return activeCenter > midpoint ? overIndex + 1 : overIndex;
+}
+
+function InsertPreview({ showArrow }: { showArrow: boolean }) {
+  return (
+    <div className="w-1/2">
+      <div className="rounded border border-dashed border-[#1677ff] bg-[#e6f4ff] px-3 py-2 text-[#1677ff]">
+        区域: 对象
+      </div>
+      {showArrow ? (
+        <div className="flex justify-center py-1 text-neutral-400">
+          <ArrowDownOutlined />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const sourceStep: SequenceStep = { key: NEW_STEP_ID, area: "区域", objectName: "对象", extra: {} };
+
 export type SequenceEditor = {
   id: string;
   ruleName: string;
   steps: SequenceStep[];
   isNew?: boolean;
-};
-
-type StepDraft = {
-  key: string;
-  area: string;
-  objectName: string;
 };
 
 function ruleContentOf(rule: unknown) {
@@ -37,6 +103,103 @@ function itemId(item: object, index: number) {
 
 function ruleObject(rule: unknown) {
   return rule && typeof rule === "object" && !Array.isArray(rule) ? rule : {};
+}
+
+function StepCard({
+  step,
+  selected,
+  overlay,
+  drag,
+}: {
+  step: SequenceStep;
+  selected?: boolean;
+  overlay?: boolean;
+  drag?: HTMLAttributes<HTMLDivElement>;
+}) {
+  const label = `${step.area || "—"}: ${step.objectName || "—"}`;
+  return (
+    <div
+      title={overlay ? undefined : label}
+      className={`flex select-none items-center gap-2 rounded border px-3 py-2 ${
+        overlay
+          ? "cursor-grabbing border-[#1677ff] bg-white shadow-lg"
+          : selected
+            ? "cursor-pointer border-[#1677ff] bg-[#e6f4ff] hover:border-[#0958d9]"
+            : "cursor-pointer border-neutral-200 bg-white hover:border-[#1677ff]"
+      }`}
+      {...drag}
+    >
+      <span
+        aria-hidden
+        className={`inline-flex text-neutral-400 ${overlay ? "cursor-grabbing" : "cursor-pointer"}`}
+      >
+        <HolderOutlined />
+      </span>
+      <span className="min-w-0 flex-1 truncate">
+        {label}
+      </span>
+    </div>
+  );
+}
+
+function SortableStep({
+  step,
+  selected,
+  showArrow,
+  onSelect,
+}: {
+  step: SequenceStep;
+  selected: boolean;
+  showArrow: boolean;
+  onSelect: (key: string) => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: step.key,
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      className="w-1/2"
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+    >
+      <div onClick={() => onSelect(step.key)} className={isDragging ? "opacity-40" : undefined}>
+        <StepCard step={step} selected={selected} drag={{ ...attributes, ...listeners }} />
+      </div>
+      {showArrow ? (
+        <div className="flex justify-center py-1 text-neutral-400">
+          <ArrowDownOutlined />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function NewStepSource() {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: NEW_STEP_ID });
+  return (
+    <div ref={setNodeRef} className={isDragging ? "opacity-40" : undefined}>
+      <StepCard step={sourceStep} drag={{ ...attributes, ...listeners }} />
+    </div>
+  );
+}
+
+function StepList({ children, empty }: { children: ReactNode; empty: boolean }) {
+  const { setNodeRef, isOver } = useDroppable({ id: STEP_LIST_ID });
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex max-h-[60vh] min-h-24 flex-col items-center overflow-auto rounded bg-white ${
+        empty
+          ? `border border-dashed px-3 py-8 text-center text-neutral-400 ${
+              isOver ? "border-[#1677ff]" : "border-neutral-200"
+            }`
+          : "p-3"
+      }`}
+    >
+      {empty ? "暂无条件" : children}
+    </div>
+  );
 }
 
 export function readSequenceEditor(rule: unknown, ruleId: string): SequenceEditor | null {
@@ -80,27 +243,84 @@ export function SequenceDesign({
   onClose: () => void;
   onCommit: (rule: object, action: "save" | "delete") => boolean | void | Promise<boolean | void>;
 }) {
-  const [stepDraft, setStepDraft] = useState<StepDraft | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
+  const [overlayWidth, setOverlayWidth] = useState<number>();
+  const [insertIndex, setInsertIndex] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const skipDropAnimation = useRef(false);
 
-  const openNewStep = () => {
-    setStepDraft({ key: `new-${Date.now()}`, area: "", objectName: "" });
-  };
+  useEffect(() => {
+    skipDropAnimation.current = false;
+  });
 
-  const moveStep = (fromKey: string, toKey: string) => {
-    if (!editor || !fromKey || fromKey === toKey) {
+  const selected = editor?.steps.find((step) => step.key === selectedKey) ?? null;
+  const dragging =
+    dragKey === NEW_STEP_ID
+      ? sourceStep
+      : (editor?.steps.find((step) => step.key === dragKey) ?? null);
+
+  const updateSelected = (patch: Partial<Pick<SequenceStep, "area" | "objectName">>) => {
+    if (!editor || !selected) {
       return;
     }
-    const from = editor.steps.findIndex((step) => step.key === fromKey);
-    const to = editor.steps.findIndex((step) => step.key === toKey);
+    onEditorChange({
+      ...editor,
+      steps: editor.steps.map((step) => (step.key === selected.key ? { ...step, ...patch } : step)),
+    });
+  };
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
+
+  const clearDrag = () => {
+    setDragKey(null);
+    setOverlayWidth(undefined);
+    setInsertIndex(null);
+  };
+
+  const onDragOver = (event: DragOverEvent) => {
+    if (!editor || event.active.id !== NEW_STEP_ID) {
+      setInsertIndex(null);
+      return;
+    }
+    setInsertIndex(event.over ? indexForInsert(event, editor.steps) : null);
+  };
+
+  const onDragEnd = (event: DragEndEvent) => {
+    const index = editor && event.over && event.active.id === NEW_STEP_ID
+      ? indexForInsert(event, editor.steps)
+      : null;
+    if (event.active.id === NEW_STEP_ID && event.over) {
+      skipDropAnimation.current = true;
+    }
+    clearDrag();
+    if (!editor || !event.over) {
+      return;
+    }
+    if (event.active.id === NEW_STEP_ID && index !== null) {
+      const steps = [...editor.steps];
+      const step: SequenceStep = {
+        key: `new-${Date.now()}`,
+        area: sourceStep.area,
+        objectName: sourceStep.objectName,
+        extra: {},
+      };
+      steps.splice(index, 0, step);
+      onEditorChange({ ...editor, steps });
+      setSelectedKey(step.key);
+      return;
+    }
+    if (event.active.id === event.over.id) {
+      return;
+    }
+    const from = editor.steps.findIndex((step) => step.key === event.active.id);
+    const to = editor.steps.findIndex((step) => step.key === event.over?.id);
     if (from < 0 || to < 0) {
       return;
     }
-    const steps = [...editor.steps];
-    const [moved] = steps.splice(from, 1);
-    steps.splice(to, 0, moved);
-    onEditorChange({ ...editor, steps });
+    onEditorChange({ ...editor, steps: arrayMove(editor.steps, from, to) });
   };
 
   const onSave = async () => {
@@ -137,7 +357,7 @@ export function SequenceDesign({
     try {
       const saved = await onCommit({ ...current, ruleContent }, "save");
       if (saved !== false) {
-        setStepDraft(null);
+        setSelectedKey(null);
         onClose();
       }
     } catch (error) {
@@ -145,32 +365,6 @@ export function SequenceDesign({
     } finally {
       setSaving(false);
     }
-  };
-
-  const onSaveStep = () => {
-    if (!editor || !stepDraft) {
-      return;
-    }
-    const area = stepDraft.area.trim();
-    const objectName = stepDraft.objectName.trim();
-    if (!area) {
-      message.error("请填写区域");
-      return;
-    }
-    if (!objectName) {
-      message.error("请填写对象");
-      return;
-    }
-    const exists = editor.steps.some((step) => step.key === stepDraft.key);
-    onEditorChange({
-      ...editor,
-      steps: exists
-        ? editor.steps.map((step) =>
-            step.key === stepDraft.key ? { ...step, area, objectName } : step,
-          )
-        : [...editor.steps, { key: stepDraft.key, area, objectName, extra: {} }],
-    });
-    setStepDraft(null);
   };
 
   const onDeleteStep = (key: string) => {
@@ -185,10 +379,12 @@ export function SequenceDesign({
       cancelText: "取消",
       zIndex: 2000,
       onOk: () => {
-        onEditorChange({
-          ...editor,
-          steps: editor.steps.filter((step) => step.key !== key),
-        });
+        const index = editor.steps.findIndex((step) => step.key === key);
+        const steps = editor.steps.filter((step) => step.key !== key);
+        onEditorChange({ ...editor, steps });
+        setSelectedKey((current) =>
+          current === key ? (steps[index]?.key ?? steps[index - 1]?.key ?? null) : current,
+        );
       },
     });
   };
@@ -201,20 +397,20 @@ export function SequenceDesign({
         onOk={onSave}
         onCancel={() => {
           if (!saving) {
-            setStepDraft(null);
+            setSelectedKey(null);
             onClose();
           }
         }}
         confirmLoading={saving}
         okText="保存"
         cancelText="取消"
-        width={720}
+        width={1080}
         zIndex={1200}
         destroyOnHidden
       >
         {editor ? (
           <>
-            <Form layout="vertical" requiredMark>
+            <Form layout="horizontal" requiredMark>
               <Form.Item label="名称" required>
                 <Input
                   value={editor.ruleName}
@@ -223,121 +419,99 @@ export function SequenceDesign({
                 />
               </Form.Item>
             </Form>
-            <div className="mb-3 flex justify-end">
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                aria-label="添加条件"
-                onClick={openNewStep}
-              />
-            </div>
           </>
         ) : null}
-        <Table
-          className="rili-task-table"
-          size="small"
-          pagination={false}
-          dataSource={editor?.steps ?? []}
-          rowKey="key"
-          locale={{ emptyText: "暂无条件" }}
-          rowClassName={(record) => (record.key === dragKey ? "opacity-50" : "")}
-          onRow={(record) => ({
-            onDragOver: (event) => {
-              event.preventDefault();
-            },
-            onDrop: (event) => {
-              event.preventDefault();
-              const fromKey = event.dataTransfer.getData("text/plain") || dragKey || "";
-              moveStep(fromKey, record.key);
-              setDragKey(null);
-            },
-          })}
-          columns={[
-            {
-              title: "",
-              key: "drag",
-              width: 48,
-              render: (_: unknown, record: SequenceStep) => (
-                <span
-                  draggable
-                  aria-label="拖动排序"
-                  className="inline-flex cursor-grab text-neutral-400 active:cursor-grabbing"
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData("text/plain", record.key);
-                    setDragKey(record.key);
-                  }}
-                  onDragEnd={() => setDragKey(null)}
-                >
-                  <HolderOutlined />
-                </span>
-              ),
-            },
-            { title: "区域", dataIndex: "area", key: "area" },
-            { title: "对象", dataIndex: "objectName", key: "objectName" },
-            {
-              title: "操作",
-              key: "actions",
-              width: 160,
-              render: (_: unknown, record: SequenceStep) => (
-                <Space size="small">
-                  <Button
-                    size="small"
-                    icon={<EditOutlined />}
-                    onClick={() =>
-                      setStepDraft({
-                        key: record.key,
-                        area: record.area,
-                        objectName: record.objectName,
-                      })
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collisionDetection}
+          modifiers={[restrictSortableToVertical]}
+          onDragStart={(event) => {
+            setDragKey(String(event.active.id));
+            setOverlayWidth(event.active.rect.current.initial?.width);
+            setInsertIndex(event.active.id === NEW_STEP_ID ? (editor?.steps.length ?? 0) : null);
+          }}
+          onDragOver={onDragOver}
+          onDragEnd={onDragEnd}
+          onDragCancel={clearDrag}
+        >
+          <div className="flex gap-4">
+            <div className="w-48 shrink-0">
+              <NewStepSource />
+              <div className="mt-2 text-neutral-400">拖到到序列表可添加</div>
+            </div>
+            <div className="min-w-0 flex-1">
+              <SortableContext
+                items={editor?.steps.map((step) => step.key) ?? []}
+                strategy={verticalListSortingStrategy}
+              >
+                <StepList empty={!editor?.steps.length && insertIndex === null}>
+                  {editor?.steps.flatMap((step, index) => {
+                    const nodes = [];
+                    if (insertIndex === index) {
+                      nodes.push(
+                        <InsertPreview key="insert-preview" showArrow={index < editor.steps.length} />,
+                      );
                     }
-                  >
-                    编辑
-                  </Button>
+                    nodes.push(
+                      <SortableStep
+                        key={step.key}
+                        step={step}
+                        selected={step.key === selectedKey}
+                        showArrow={
+                          index < editor.steps.length - 1 || insertIndex === editor.steps.length
+                        }
+                        onSelect={setSelectedKey}
+                      />,
+                    );
+                    return nodes;
+                  })}
+                  {insertIndex !== null && insertIndex === (editor?.steps.length ?? 0) ? (
+                    <InsertPreview showArrow={false} />
+                  ) : null}
+                </StepList>
+              </SortableContext>
+            </div>
+            <div className="w-72 shrink-0 rounded border border-neutral-200 bg-white p-4">
+              {selected ? (
+                <Form layout="vertical">
+                  <Form.Item label="区域">
+                    <Input
+                      value={selected.area}
+                      placeholder="请输入区域"
+                      onChange={(event) => updateSelected({ area: event.target.value })}
+                    />
+                  </Form.Item>
+                  <Form.Item label="对象">
+                    <Input
+                      value={selected.objectName}
+                      placeholder="请输入对象"
+                      onChange={(event) => updateSelected({ objectName: event.target.value })}
+                    />
+                  </Form.Item>
                   <Button
-                    size="small"
                     danger
                     icon={<DeleteOutlined />}
-                    onClick={() => onDeleteStep(record.key)}
+                    onClick={() => onDeleteStep(selected.key)}
                   >
                     删除
                   </Button>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </Modal>
-      <Modal
-        title="编辑条件"
-        open={stepDraft !== null}
-        onOk={onSaveStep}
-        onCancel={() => setStepDraft(null)}
-        okText="确定"
-        cancelText="取消"
-        zIndex={1400}
-        destroyOnHidden
-      >
-        {stepDraft ? (
-          <Form layout="vertical" requiredMark>
-            <Form.Item label="区域" required>
-              <Input
-                value={stepDraft.area}
-                placeholder="请输入区域"
-                onChange={(event) => setStepDraft({ ...stepDraft, area: event.target.value })}
-              />
-            </Form.Item>
-            <Form.Item label="对象" required>
-              <Input
-                value={stepDraft.objectName}
-                placeholder="请输入对象"
-                onChange={(event) =>
-                  setStepDraft({ ...stepDraft, objectName: event.target.value })
-                }
-              />
-            </Form.Item>
-          </Form>
-        ) : null}
+                </Form>
+              ) : (
+                <div className="text-neutral-400">请选择条件</div>
+              )}
+            </div>
+          </div>
+          <DragOverlay
+            zIndex={1400}
+            dropAnimation={skipDropAnimation.current ? null : undefined}
+          >
+            {dragging ? (
+              <div style={{ width: overlayWidth }}>
+                <StepCard step={dragging} overlay />
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
       </Modal>
     </>
   );
