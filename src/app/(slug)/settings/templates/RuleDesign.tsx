@@ -3,12 +3,12 @@
 import {
   DeleteOutlined,
   EditOutlined,
-  HolderOutlined,
   MinusCircleOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
 import { Button, Form, Input, InputNumber, Modal, Select, Space, Table, message } from "antd";
 import { useState } from "react";
+import { SequenceDesign, readSequenceEditor, type SequenceEditor } from "./SequenceDesign";
 
 const existExtraFields = [{ key: "minTime", label: "最短时间" }] as const;
 
@@ -21,26 +21,6 @@ type ExistEditor = {
   objectName: string;
   extras: Partial<Record<ExistExtraKey, number | null>>;
   isNew?: boolean;
-};
-
-type SequenceStep = {
-  key: string;
-  area: string;
-  objectName: string;
-  extra: Record<string, unknown>;
-};
-
-type SequenceEditor = {
-  id: string;
-  ruleName: string;
-  steps: SequenceStep[];
-  isNew?: boolean;
-};
-
-type StepDraft = {
-  key: string;
-  area: string;
-  objectName: string;
 };
 
 function ruleContentOf(rule: unknown) {
@@ -88,34 +68,6 @@ function readExistEditor(rule: unknown, ruleId: string): ExistEditor | null {
   return { id: ruleId, ruleName, area, objectName, extras };
 }
 
-function readSequenceEditor(rule: unknown, ruleId: string): SequenceEditor | null {
-  const item = ruleContentOf(rule).find(
-    (entry, index) => entry && typeof entry === "object" && itemId(entry, index) === ruleId,
-  );
-  if (!item || typeof item !== "object" || !("type" in item) || item.type !== "sequence") {
-    return null;
-  }
-  const condition: unknown[] =
-    "condition" in item && Array.isArray(item.condition) ? item.condition : [];
-  const ruleName = "ruleName" in item && typeof item.ruleName === "string" ? item.ruleName : "";
-  const steps = condition.map((step, index) => {
-    const record =
-      step && typeof step === "object" && !Array.isArray(step)
-        ? (step as Record<string, unknown>)
-        : {};
-    const extra = { ...record };
-    delete extra.area;
-    delete extra.objectName;
-    return {
-      key: `${ruleId}-${index}`,
-      area: typeof record.area === "string" ? record.area : "",
-      objectName: typeof record.objectName === "string" ? record.objectName : "",
-      extra,
-    };
-  });
-  return { id: ruleId, ruleName, steps };
-}
-
 function nextRuleId(rule: unknown) {
   let max = 0;
   for (const [index, item] of ruleContentOf(rule).entries()) {
@@ -143,8 +95,6 @@ export function RuleDesign({
 }) {
   const [existEditor, setExistEditor] = useState<ExistEditor | null>(null);
   const [sequenceEditor, setSequenceEditor] = useState<SequenceEditor | null>(null);
-  const [stepDraft, setStepDraft] = useState<StepDraft | null>(null);
-  const [dragKey, setDragKey] = useState<string | null>(null);
   const [addType, setAddType] = useState<"exist" | "sequence" | "">("");
   const [saving, setSaving] = useState(false);
 
@@ -176,10 +126,6 @@ export function RuleDesign({
     setSequenceEditor({ id, ruleName: "", steps: [], isNew: true });
   };
 
-  const openNewStep = () => {
-    setStepDraft({ key: `new-${Date.now()}`, area: "", objectName: "" });
-  };
-
   const openRuleEdit = (ruleId: string) => {
     const exist = readExistEditor(rule, ruleId);
     if (exist) {
@@ -190,26 +136,6 @@ export function RuleDesign({
     if (sequence) {
       setSequenceEditor(sequence);
     }
-  };
-
-  const moveStep = (fromKey: string, toKey: string) => {
-    if (!fromKey || fromKey === toKey) {
-      return;
-    }
-    setSequenceEditor((current) => {
-      if (!current) {
-        return current;
-      }
-      const from = current.steps.findIndex((step) => step.key === fromKey);
-      const to = current.steps.findIndex((step) => step.key === toKey);
-      if (from < 0 || to < 0) {
-        return current;
-      }
-      const steps = [...current.steps];
-      const [moved] = steps.splice(from, 1);
-      steps.splice(to, 0, moved);
-      return { ...current, steps };
-    });
   };
 
   const onSaveExist = async () => {
@@ -276,96 +202,6 @@ export function RuleDesign({
     if (await commit({ ...current, ruleContent }, "save")) {
       setExistEditor(null);
     }
-  };
-
-  const onSaveSequence = async () => {
-    if (!sequenceEditor) {
-      return;
-    }
-    const current = ruleObject(rule);
-    const ruleName = sequenceEditor.ruleName.trim();
-    if (!ruleName) {
-      message.error("请填写名称");
-      return;
-    }
-    if (sequenceEditor.steps.some((step) => !step.area.trim() || !step.objectName.trim())) {
-      message.error("请填写区域和对象");
-      return;
-    }
-
-    const condition = sequenceEditor.steps.map((step) => ({
-      area: step.area.trim(),
-      objectName: step.objectName.trim(),
-      ...step.extra,
-    }));
-    const content = ruleContentOf(current);
-    const ruleContent = sequenceEditor.isNew
-      ? [...content, { id: sequenceEditor.id, type: "sequence", ruleName, condition }]
-      : content.map((item, index) => {
-          if (!item || typeof item !== "object" || itemId(item, index) !== sequenceEditor.id) {
-            return item;
-          }
-          return { ...item, ruleName, condition };
-        });
-
-    if (await commit({ ...current, ruleContent }, "save")) {
-      setSequenceEditor(null);
-      setStepDraft(null);
-    }
-  };
-
-  const onSaveStep = () => {
-    if (!stepDraft) {
-      return;
-    }
-    const area = stepDraft.area.trim();
-    const objectName = stepDraft.objectName.trim();
-    if (!area) {
-      message.error("请填写区域");
-      return;
-    }
-    if (!objectName) {
-      message.error("请填写对象");
-      return;
-    }
-    setSequenceEditor((current) => {
-      if (!current) {
-        return current;
-      }
-      const exists = current.steps.some((step) => step.key === stepDraft.key);
-      if (!exists) {
-        return {
-          ...current,
-          steps: [...current.steps, { key: stepDraft.key, area, objectName, extra: {} }],
-        };
-      }
-      return {
-        ...current,
-        steps: current.steps.map((step) =>
-          step.key === stepDraft.key ? { ...step, area, objectName } : step,
-        ),
-      };
-    });
-    setStepDraft(null);
-  };
-
-  const onDeleteStep = (key: string) => {
-    Modal.confirm({
-      title: "确认删除",
-      content: "确定删除该条件吗？",
-      okText: "删除",
-      okType: "danger",
-      cancelText: "取消",
-      zIndex: 2000,
-      onOk: () => {
-        setSequenceEditor((current) => {
-          if (!current) {
-            return current;
-          }
-          return { ...current, steps: current.steps.filter((step) => step.key !== key) };
-        });
-      },
-    });
   };
 
   const onDeleteRule = (ruleId: string, ruleName: string) => {
@@ -552,158 +388,13 @@ export function RuleDesign({
           </Form>
         ) : null}
       </Modal>
-      <Modal
-        title={
-          sequenceEditor
-            ? sequenceEditor.isNew
-              ? "添加：序列"
-              : `编辑：${sequenceEditor.ruleName}`
-            : "编辑规则"
-        }
-        open={sequenceEditor !== null}
-        onOk={onSaveSequence}
-        onCancel={() => {
-          if (!saving) {
-            setSequenceEditor(null);
-            setStepDraft(null);
-          }
-        }}
-        confirmLoading={saving}
-        okText="保存"
-        cancelText="取消"
-        width={720}
-        zIndex={1200}
-        destroyOnHidden
-      >
-        {sequenceEditor ? (
-          <>
-            <Form layout="vertical" requiredMark>
-              <Form.Item label="名称" required>
-                <Input
-                  value={sequenceEditor.ruleName}
-                  placeholder="请输入名称"
-                  onChange={(event) =>
-                    setSequenceEditor({ ...sequenceEditor, ruleName: event.target.value })
-                  }
-                />
-              </Form.Item>
-            </Form>
-            <div className="mb-3 flex justify-end">
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                aria-label="添加条件"
-                onClick={openNewStep}
-              />
-            </div>
-          </>
-        ) : null}
-        <Table
-          className="rili-task-table"
-          size="small"
-          pagination={false}
-          dataSource={sequenceEditor?.steps ?? []}
-          rowKey="key"
-          locale={{ emptyText: "暂无条件" }}
-          rowClassName={(record) => (record.key === dragKey ? "opacity-50" : "")}
-          onRow={(record) => ({
-            onDragOver: (event) => {
-              event.preventDefault();
-            },
-            onDrop: (event) => {
-              event.preventDefault();
-              const fromKey = event.dataTransfer.getData("text/plain") || dragKey || "";
-              moveStep(fromKey, record.key);
-              setDragKey(null);
-            },
-          })}
-          columns={[
-            {
-              title: "",
-              key: "drag",
-              width: 48,
-              render: (_: unknown, record: SequenceStep) => (
-                <span
-                  draggable
-                  aria-label="拖动排序"
-                  className="inline-flex cursor-grab text-neutral-400 active:cursor-grabbing"
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData("text/plain", record.key);
-                    setDragKey(record.key);
-                  }}
-                  onDragEnd={() => setDragKey(null)}
-                >
-                  <HolderOutlined />
-                </span>
-              ),
-            },
-            { title: "区域", dataIndex: "area", key: "area" },
-            { title: "对象", dataIndex: "objectName", key: "objectName" },
-            {
-              title: "操作",
-              key: "actions",
-              width: 160,
-              render: (_: unknown, record: SequenceStep) => (
-                <Space size="small">
-                  <Button
-                    size="small"
-                    icon={<EditOutlined />}
-                    onClick={() =>
-                      setStepDraft({
-                        key: record.key,
-                        area: record.area,
-                        objectName: record.objectName,
-                      })
-                    }
-                  >
-                    编辑
-                  </Button>
-                  <Button
-                    size="small"
-                    danger
-                    icon={<DeleteOutlined />}
-                    onClick={() => onDeleteStep(record.key)}
-                  >
-                    删除
-                  </Button>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </Modal>
-      <Modal
-        title="编辑条件"
-        open={stepDraft !== null}
-        onOk={onSaveStep}
-        onCancel={() => setStepDraft(null)}
-        okText="确定"
-        cancelText="取消"
-        zIndex={1400}
-        destroyOnHidden
-      >
-        {stepDraft ? (
-          <Form layout="vertical" requiredMark>
-            <Form.Item label="区域" required>
-              <Input
-                value={stepDraft.area}
-                placeholder="请输入区域"
-                onChange={(event) => setStepDraft({ ...stepDraft, area: event.target.value })}
-              />
-            </Form.Item>
-            <Form.Item label="对象" required>
-              <Input
-                value={stepDraft.objectName}
-                placeholder="请输入对象"
-                onChange={(event) =>
-                  setStepDraft({ ...stepDraft, objectName: event.target.value })
-                }
-              />
-            </Form.Item>
-          </Form>
-        ) : null}
-      </Modal>
+      <SequenceDesign
+        rule={rule}
+        editor={sequenceEditor}
+        onEditorChange={setSequenceEditor}
+        onClose={() => setSequenceEditor(null)}
+        onCommit={commit}
+      />
     </>
   );
 }
