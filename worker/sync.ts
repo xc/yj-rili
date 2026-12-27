@@ -175,9 +175,14 @@ function progressMessage(view: TaskView) {
   return `${view.progress.stage} (${view.progress.current}/${view.progress.total})`;
 }
 
-function formatProgress(progress: TaskView["progress"] | null | undefined) {
+function formatProgress(view: Pick<TaskView, "type" | "progress">) {
+  const progress = view.progress;
   if (!progress) {
     return "";
+  }
+  if (view.type === "minicpm") {
+    const real = progress.stage.match(/\((\d+)\s*\/\s*(\d+)\)/);
+    return real ? `${real[1]}/${real[2]}` : "";
   }
   return `${progress.current}/${progress.total}`;
 }
@@ -188,7 +193,7 @@ function sameView(video: StoredVideo, view: TaskView, progress: string) {
     (video.message ?? "") === view.message &&
     JSON.stringify(video.progress ?? null) ===
       JSON.stringify(view.progress ?? null) &&
-    progress === formatProgress(view.progress)
+    progress === formatProgress(view)
   );
 }
 
@@ -273,7 +278,7 @@ async function syncTask(task: {
     await prisma.yjTask.update({
       where: { id: task.id },
       data: {
-        progress: formatProgress(view.progress),
+        progress: formatProgress(view),
         videos: patchVideos(task.videos, {
           checkStatus: view.status,
           message: view.message,
