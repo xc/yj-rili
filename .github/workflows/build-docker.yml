@@ -1,0 +1,55 @@
+name: Build Docker package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      DEPLOY_HOST: 85.215.243.18
+      DEPLOY_USER: cx
+      DEPLOY_PACKAGE: /home/cx/packages
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          tags: rili:${{ github.sha }}
+          outputs: type=docker,dest=${{ runner.temp }}/rili-${{ github.sha }}.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Compress Docker package
+        run: gzip -c "${RUNNER_TEMP}/rili-${GITHUB_SHA}.tar" > "rili-${GITHUB_SHA}.tar.gz"
+
+      - name: Install SSH tools
+        if: github.event_name != 'pull_request'
+        run: sudo apt-get update && sudo apt-get install --yes sshpass
+
+      - name: Upload Docker package to server
+        if: github.event_name != 'pull_request'
+        env:
+          DEPLOY_PASSWORD: ${{ secrets.PASSWORD }}
+        run: |
+          test -n "$DEPLOY_PASSWORD" || { echo "Repository secret PASSWORD is required"; exit 1; }
+
+          export SSHPASS="$DEPLOY_PASSWORD"
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new "$DEPLOY_USER@$DEPLOY_HOST" \
+            "mkdir -p '$DEPLOY_PACKAGE'"
+          sshpass -e scp -o StrictHostKeyChecking=accept-new "rili-${GITHUB_SHA}.tar.gz" \
+            "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PACKAGE/rili-${GITHUB_SHA}.tar.gz"
